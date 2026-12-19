@@ -28,7 +28,7 @@ Steps:
    and `adb shell getprop ro.build.version.sdk` that the TV runs Android 7 (SDK 24) or newer, and
    `adb shell getprop ro.product.cpu.abilist` that it lists armeabi-v7a. Tell me the model and Android
    version (only those, from getprop).
-2. Get the app. Either download the latest app-release.apk and its SHA-256 from
+2. Get the app. Either download the latest androidtv-airplay-<version>.apk and its .sha256 file from
    https://github.com/oneamitj/androidtv-airplay/releases and check the hash, or clone the repo and build
    it: JDK 17, Android SDK platform 34, NDK 26 and CMake 3.22.1, then `./gradlew assembleRelease`. The first
    build compiles OpenSSL from source and takes a few minutes. Ask me which I prefer; downloading is quicker.
