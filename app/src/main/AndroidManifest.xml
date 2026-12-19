@@ -32,17 +32,46 @@
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+            <!-- Card for the Clean Your TV launcher (com.gathin.tvhome), see its docs/modules.md -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="com.gathin.tvhome.category.DOCK_CARD" />
+            </intent-filter>
+            <meta-data android:name="com.gathin.tvhome.card" android:resource="@xml/module_card" />
         </activity>
+
+        <!-- Starts AirPlay at power-on on firmware that drops boot broadcasts (TCL). No events, no screen content. -->
+        <service
+            android:name=".StartAtPowerOn"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/start_service" />
+        </service>
+
+        <!-- Safety net: a persisted job is restored by the system after a restart, without any broadcast. -->
+        <service
+            android:name=".KeepAliveJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <service
             android:name=".AirPlayService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- TCL firmware drops BOOT_COMPLETED for apps it did not ship; LOCKED_BOOT_COMPLETED takes another path. -->
         <receiver
             android:name=".BootReceiver"
+            android:directBootAware="true"
             android:exported="true">
             <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>

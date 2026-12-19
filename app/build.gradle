@@ -3,16 +3,16 @@ plugins {
 }
 
 android {
-    namespace 'com.codelphi.airplay'
+    namespace 'com.arcwise.airplay'
 
     compileSdk 34
 
     defaultConfig {
-        applicationId 'com.codelphi.airplay'
+        applicationId 'com.arcwise.airplay'
         minSdk 24
         targetSdk 34
-        versionCode 4
-        versionName '1.2.1'
+        versionCode 5
+        versionName '1.0.0'
 
         ndk { abiFilters 'armeabi-v7a' }
 
@@ -31,13 +31,30 @@ android {
         }
     }
 
+    /* Release signing: put storeFile/storePassword/keyAlias/keyPassword in
+       ~/.gradle/airplay-keystore.properties (never in this repo). Without it the
+       release build falls back to the debug key, which is fine for sideloading. */
+    def ksFile = new File(System.getProperty('user.home'), '.gradle/airplay-keystore.properties')
+    signingConfigs {
+        if (ksFile.exists()) {
+            def ks = new Properties()
+            ksFile.withInputStream { ks.load(it) }
+            release {
+                storeFile file(ks['storeFile'])
+                storePassword ks['storePassword']
+                keyAlias ks['keyAlias']
+                keyPassword ks['keyPassword']
+            }
+        }
+    }
+
     buildTypes {
         debug {
             minifyEnabled false
         }
         release {
             minifyEnabled false
-            signingConfig signingConfigs.debug   /* release 也用 debug 签名，便于直接侧载 */
+            signingConfig ksFile.exists() ? signingConfigs.release : signingConfigs.debug
         }
     }
 
@@ -53,5 +70,16 @@ android {
     }
 }
 
-/* 刻意不引入任何依赖：这台索尼电视的 ROM 不加载 classes.dex 以外的 dex，
-   无第三方依赖可保证 dex 天然只有一个 */
+/* No Java dependencies on purpose: some TV ROMs load only classes.dex. */
+
+/* OpenSSL is not shipped prebuilt: build it from source once, before the native build. */
+def opensslLib = rootProject.file('deps/openssl-build/armeabi-v7a/lib/libcrypto.a')
+tasks.register('buildOpenssl', Exec) {
+    onlyIf { !opensslLib.exists() }
+    def ndk = android.ndkDirectory
+    environment 'NDK_HOME', ndk.absolutePath
+    commandLine 'bash', rootProject.file('deps/build_openssl.sh').absolutePath
+}
+tasks.matching { it.name.startsWith('configureCMake') || it.name.startsWith('buildCMake') }.configureEach {
+    dependsOn 'buildOpenssl'
+}

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(airplay LANGUAGES C)
+project(airplay LANGUAGES C CXX)
 
 set(UXPLAY ${CMAKE_SOURCE_DIR}/../../../../uxplay)
 set(PLIST ${CMAKE_SOURCE_DIR}/../../../../deps/libplist)
@@ -39,6 +39,14 @@ target_compile_definitions(airplay PRIVATE
     TARGET_POSIX _LINUX _REENTRANT _LARGEFILE64_SOURCE _FILE_OFFSET_BITS=64
     DNSSD_ANDROID PLIST_210)
 target_link_libraries(airplay PUBLIC llhttp playfair plist log)
+
+# ---------- Apple ALAC decoder (Apache-2.0), for AirPlay audio-only streams (ct=2) ----------
+add_library(alac STATIC alac/ALACDecoder.cpp alac/ALACBitUtilities.c alac/ag_dec.c alac/dp_dec.c
+    alac/matrix_dec.c alac/EndianPortable.c alac/alac_wrap.cpp)
+target_include_directories(alac PUBLIC ${CMAKE_SOURCE_DIR}/alac)
+# Apple's code only recognises x86 as little-endian; ARM is little-endian too.
+target_compile_definitions(alac PRIVATE TARGET_RT_LITTLE_ENDIAN=1)
+target_link_libraries(airplay PUBLIC alac)
 
 # ---------- JNI 桥 + 可执行入口 ----------
 add_library(airplay-jni SHARED airplay_jni.c)

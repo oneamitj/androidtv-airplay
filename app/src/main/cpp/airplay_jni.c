@@ -56,10 +56,10 @@ void bridge_attach_env(JNIEnv **env) {
 
 /* ---------- raop 回调 ---------- */
 
-static void conn_init(void *cls) { LOGI("客户端连接"); (void) cls; }
+static void conn_init(void *cls) { LOGI("client connected"); (void) cls; }
 static void conn_destroy(void *cls) {
     (void) cls;
-    LOGI("客户端断开");
+    LOGI("client disconnected");
     JNIEnv *env = NULL;
     bridge_attach_env(&env);
     if (!env || !g_bridge_cls || !g_m_session_end) return;
@@ -75,17 +75,27 @@ static void audio_process(void *cls, raop_ntp_t *ntp, audio_decode_struct *data)
         unsigned char ct = data->ct;
         audio_renderer_start(&ct);
     }
-    audio_renderer_render_buffer(data->data, &data->data_len, &data->seqnum, &data->ntp_time_remote);
+    audio_renderer_render_buffer(data->data, &data->data_len, &data->seqnum, &data->ntp_time_local);
 }
 
 static void video_process(void *cls, raop_ntp_t *ntp, video_decode_struct *data) {
     (void) cls; (void) ntp;
-    video_renderer_render_buffer(data->data, &data->data_len, &data->nal_count, &data->ntp_time_remote);
+    video_renderer_render_buffer(data->data, &data->data_len, &data->nal_count, &data->ntp_time_local);
+}
+
+static void session_end(void) {
+    JNIEnv *env = NULL;
+    bridge_attach_env(&env);
+    if (!env || !g_bridge_cls || !g_m_session_end) return;
+    (*env)->CallStaticVoidMethod(env, g_bridge_cls, g_m_session_end);
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
 }
 
 static void video_reset(void *cls, reset_type_t reset_type) {
-    (void) cls; (void) reset_type;
+    (void) cls;
     video_renderer_flush();
+    /* The mirror stream was torn down (iOS 27 keeps the connection open): close the screen. */
+    if (reset_type == RESET_TYPE_RTP_SHUTDOWN) { LOGI("mirror stream ended"); session_end(); }
 }
 
 static void log_callback(void *cls, int level, const char *msg) {
@@ -112,7 +122,10 @@ static void audio_set_volume(void *cls, float volume) {
 static void video_pause(void *cls) { (void) cls; }
 static void video_resume(void *cls) { (void) cls; }
 static void conn_feedback(void *cls) { (void) cls; }
-static void conn_teardown(void *cls, bool *t96, bool *t110) { (void) cls; (void) t96; (void) t110; }
+static void conn_teardown(void *cls, bool *t96, bool *t110) {
+    (void) cls; (void) t96;
+    if (t110 && *t110) { LOGI("mirror teardown"); session_end(); }   /* iOS < 27 sends a type 110 teardown */
+}
 static void audio_flush(void *cls) {
     (void) cls;
     JNIEnv *env = NULL;
@@ -152,7 +165,7 @@ static void export_dacp(void *cls, const char *ar, const char *di) { (void) cls;
 static int video_set_codec(void *cls, video_codec_t codec) {
     (void) cls;
     if (codec == VIDEO_CODEC_H265 && !atomic_load(&h265_supported)) {
-        LOGE("客户端请求 H.265，但设备没有 HEVC 解码器");
+        LOGE("client asked for H.265 but this device has no HEVC decoder");
         return -1;
     }
     return video_renderer_choose_codec(false, codec == VIDEO_CODEC_H265);
@@ -170,7 +183,7 @@ static void *uxplay_thread_fn(void *arg) {
     (void) arg;
     raop_t *server = NULL;
     dnssd_t *discovery = NULL;
-    LOGI("uxplay 启动, name=%s mac=%s", g_name, g_mac);
+    LOGI("uxplay start, name=%s mac=%s", g_name, g_mac);
 
     video_renderer_init(NULL, g_name, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
                         false, true, false, false, 1, NULL);
@@ -219,14 +232,14 @@ static void *uxplay_thread_fn(void *arg) {
 
     if (!atomic_load(&running)) goto cleanup;
     server = raop_init(&cbs);
-    if (!server) { LOGE("raop_init 失败"); goto cleanup; }
+    if (!server) { LOGE("raop_init failed"); goto cleanup; }
     raop_set_log_callback(server, log_callback, NULL);
-    raop_set_log_level(server, 7);   /* 全量调试日志 */
+    raop_set_log_level(server, 4);   /* warnings only: the debug level hex-dumps every request on the network thread */
 
     char keyfile[256];
     snprintf(keyfile, sizeof(keyfile), "%s/airplay_keys", g_filesdir);
     if (raop_init2(server, 1, g_mac, keyfile)) {   /* nohold=1：新客户端可抢占 */
-        LOGE("raop_init2 失败");
+        LOGE("raop_init2 failed");
         goto cleanup;
     }
     if (!atomic_load(&running)) goto cleanup;
@@ -242,7 +255,7 @@ static void *uxplay_thread_fn(void *arg) {
 
     raop_port = raop_get_port(server);
     if (raop_start_httpd(server, &raop_port) != 1) {
-        LOGE("raop_start_httpd 失败");
+        LOGE("raop_start_httpd failed");
         goto cleanup;
     }
     raop_set_port(server, raop_port);
@@ -250,7 +263,7 @@ static void *uxplay_thread_fn(void *arg) {
 
     int err = 0;
     discovery = dnssd_init(g_name, strlen(g_name), (const char *) g_hw_addr, sizeof(g_hw_addr), &err, 0);
-    if (!discovery) { LOGE("dnssd_init 失败: %d", err); goto cleanup; }
+    if (!discovery) { LOGE("dnssd_init failed: %d", err); goto cleanup; }
     /* 镜像特性位（照抄 uxplay 默认） */
     dnssd_set_airplay_features(discovery, 1, 1);
     dnssd_set_airplay_features(discovery, 2, 1);
@@ -263,12 +276,12 @@ static void *uxplay_thread_fn(void *arg) {
     dnssd_set_airplay_features(discovery, 42, atomic_load(&h265_supported));  /* H.265 */
     raop_set_dnssd(server, discovery);
 
-    if (dnssd_register_raop(discovery, raop_port)) LOGE("raop 注册失败");
-    if (dnssd_register_airplay(discovery, airplay_port)) LOGE("airplay 注册失败");
+    if (dnssd_register_raop(discovery, raop_port)) LOGE("raop registration failed");
+    if (dnssd_register_airplay(discovery, airplay_port)) LOGE("airplay registration failed");
 
-    LOGI("AirPlay 服务已广播: raop=%d airplay=%d", raop_port, airplay_port);
+    LOGI("AirPlay advertised: raop=%d airplay=%d", raop_port, airplay_port);
     while (atomic_load(&running) && raop_is_running(server)) sleep(1);
-    LOGI("AirPlay 服务退出");
+    LOGI("AirPlay service exited");
 
 cleanup:
     pthread_mutex_lock(&lifecycle_mutex);
@@ -289,15 +302,15 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     g_vm = vm;
     JNIEnv *env = NULL;
     if ((*vm)->GetEnv(vm, (void **) &env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
-    jclass cls = (*env)->FindClass(env, "com/codelphi/airplay/NativeBridge");
+    jclass cls = (*env)->FindClass(env, "com/arcwise/airplay/NativeBridge");
     if (!cls) return JNI_ERR;
     g_bridge_cls = (jclass) (*env)->NewGlobalRef(env, cls);
     g_m_register_raop = (*env)->GetStaticMethodID(env, cls, "cRegisterRaop",
         "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;)V");
     g_m_register_airplay = (*env)->GetStaticMethodID(env, cls, "cRegisterAirplay",
         "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;)V");
-    g_m_push_video = (*env)->GetStaticMethodID(env, cls, "cPushVideo", "([BIZ)V");
-    g_m_push_audio = (*env)->GetStaticMethodID(env, cls, "cPushAudio", "([BIB)V");
+    g_m_push_video = (*env)->GetStaticMethodID(env, cls, "cPushVideo", "([BIZJ)V");
+    g_m_push_audio = (*env)->GetStaticMethodID(env, cls, "cPushAudio", "([BIBJ)V");
     g_m_set_volume = (*env)->GetStaticMethodID(env, cls, "cSetVolume", "(F)V");
     g_m_session_end = (*env)->GetStaticMethodID(env, cls, "cSessionEnd", "()V");
     g_m_audio_flush = (*env)->GetStaticMethodID(env, cls, "cAudioFlush", "()V");
@@ -323,7 +336,7 @@ static int parse_hw_addr(const char *mac, unsigned char out[6]) {
 }
 
 JNIEXPORT void JNICALL
-Java_com_codelphi_airplay_NativeBridge_nativeSetInfo(JNIEnv *env, jclass cls,
+Java_com_arcwise_airplay_NativeBridge_nativeSetInfo(JNIEnv *env, jclass cls,
                                                      jstring jname, jstring jmac,
                                                      jboolean h265Support) {
     (void) cls;
@@ -338,7 +351,7 @@ Java_com_codelphi_airplay_NativeBridge_nativeSetInfo(JNIEnv *env, jclass cls,
             snprintf(g_mac, sizeof(g_mac), "%s", m);
             memcpy(g_hw_addr, hw_addr, sizeof(g_hw_addr));
         } else {
-            LOGE("无效 MAC 地址");
+            LOGE("invalid MAC address");
         }
     }
     if (n) (*env)->ReleaseStringUTFChars(env, jname, n);
@@ -346,7 +359,7 @@ Java_com_codelphi_airplay_NativeBridge_nativeSetInfo(JNIEnv *env, jclass cls,
 }
 
 JNIEXPORT void JNICALL
-Java_com_codelphi_airplay_NativeBridge_nativeSetFilesDir(JNIEnv *env, jclass cls, jstring jdir) {
+Java_com_arcwise_airplay_NativeBridge_nativeSetFilesDir(JNIEnv *env, jclass cls, jstring jdir) {
     (void) cls;
     if (atomic_load(&running) || !jdir) return;
     const char *d = (*env)->GetStringUTFChars(env, jdir, NULL);
@@ -357,7 +370,7 @@ Java_com_codelphi_airplay_NativeBridge_nativeSetFilesDir(JNIEnv *env, jclass cls
 }
 
 JNIEXPORT jint JNICALL
-Java_com_codelphi_airplay_NativeBridge_nativeStart(JNIEnv *env, jclass cls) {
+Java_com_arcwise_airplay_NativeBridge_nativeStart(JNIEnv *env, jclass cls) {
     (void) env; (void) cls;
     pthread_mutex_lock(&lifecycle_mutex);
     if (thread_started && atomic_load(&running)) {
@@ -378,7 +391,7 @@ Java_com_codelphi_airplay_NativeBridge_nativeStart(JNIEnv *env, jclass cls) {
         stopping = 0;
         if (err) {
             pthread_mutex_unlock(&lifecycle_mutex);
-            LOGE("回收 uxplay 线程失败: %d", err);
+            LOGE("joining uxplay thread failed: %d", err);
             return -1;
         }
     }
@@ -395,7 +408,7 @@ Java_com_codelphi_airplay_NativeBridge_nativeStart(JNIEnv *env, jclass cls) {
 }
 
 JNIEXPORT void JNICALL
-Java_com_codelphi_airplay_NativeBridge_nativeStop(JNIEnv *env, jclass cls) {
+Java_com_arcwise_airplay_NativeBridge_nativeStop(JNIEnv *env, jclass cls) {
     (void) env; (void) cls;
     pthread_mutex_lock(&lifecycle_mutex);
     if (!thread_started || stopping) {
@@ -413,15 +426,15 @@ Java_com_codelphi_airplay_NativeBridge_nativeStop(JNIEnv *env, jclass cls) {
     thread_started = 0;
     stopping = 0;
     pthread_mutex_unlock(&lifecycle_mutex);
-    if (err) LOGE("等待 uxplay 线程退出失败: %d", err);
+    if (err) LOGE("waiting for uxplay thread failed: %d", err);
 }
 
 JNIEXPORT void JNICALL
-Java_com_codelphi_airplay_NativeBridge_nativeConnectSurface(JNIEnv *env, jclass cls, jobject surface) {
+Java_com_arcwise_airplay_NativeBridge_nativeConnectSurface(JNIEnv *env, jclass cls, jobject surface) {
     (void) env; (void) cls; (void) surface;  /* V1：解码由 Java MediaCodec 直接渲染到 Surface */
 }
 
 JNIEXPORT void JNICALL
-Java_com_codelphi_airplay_NativeBridge_nativeDisconnectSurface(JNIEnv *env, jclass cls) {
+Java_com_arcwise_airplay_NativeBridge_nativeDisconnectSurface(JNIEnv *env, jclass cls) {
     (void) env; (void) cls;
 }

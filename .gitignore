@@ -9,3 +9,11 @@ app/.cxx/
 *.log
 .mimosa/
 .worktrees/
+
+# OpenSSL is built from source by deps/build_openssl.sh (Gradle runs it when missing)
+deps/openssl/
+deps/openssl-build/
+# release signing lives outside the repo
+*.jks
+*.keystore
+keystore.properties

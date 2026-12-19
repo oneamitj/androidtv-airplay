@@ -17,14 +17,14 @@ extern JavaVM *g_vm;
 
 static bool h265 = false;
 
-void bridge_push_video_c(unsigned char *data, int len) {
+void bridge_push_video_c(unsigned char *data, int len, uint64_t ntp_local) {
     JNIEnv *env = NULL;
     bridge_attach_env(&env);
     if (!env || !g_bridge_cls || !g_m_push_video || len <= 0) return;
     jbyteArray arr = (*env)->NewByteArray(env, len);
     if (!arr) { if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env); return; }
     (*env)->SetByteArrayRegion(env, arr, 0, len, (const jbyte *) data);
-    (*env)->CallStaticVoidMethod(env, g_bridge_cls, g_m_push_video, arr, len, (jboolean) h265);
+    (*env)->CallStaticVoidMethod(env, g_bridge_cls, g_m_push_video, arr, len, (jboolean) h265, (jlong) ntp_local);
     (*env)->DeleteLocalRef(env, arr);
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
 }
@@ -49,8 +49,8 @@ void video_renderer_stop() {}
 void video_renderer_flush() {}
 
 uint64_t video_renderer_render_buffer(unsigned char *data, int *data_len, int *nal_count, uint64_t *ntp_time) {
-    (void) nal_count; (void) ntp_time;
-    bridge_push_video_c(data, *data_len);
+    (void) nal_count;
+    bridge_push_video_c(data, *data_len, ntp_time ? *ntp_time : 0);
     return 0;
 }
 

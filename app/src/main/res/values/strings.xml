@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">AirPlay 接收</string>
-    <string name="initializing">初始化…</string>
-    <string name="waiting_for_connection">等待 iPhone/Mac 连接…</string>
-    <string name="start_failed">启动失败：请确认电视已联网、与 iPhone 在同一网络，然后重启应用</string>
-    <string name="press_back_again_to_exit">再按一次返回键退出投屏</string>
+    <string name="app_name">AirPlay</string>
+    <string name="initializing">Starting AirPlay…</string>
+    <string name="waiting_for_connection">Ready for AirPlay as “%1$s”.\nOn your iPhone, iPad or Mac, open Screen Mirroring and choose it.</string>
+    <string name="start_failed">AirPlay could not start. Check that the TV is on the same network as your iPhone, then open this app again.</string>
+    <string name="notif_running">Ready as “%1$s”</string>
+    <string name="notif_failed">Not on the network: AirPlay could not register</string>
+    <string name="start_service_description">Starts AirPlay when the TV is switched on. It receives no events and cannot read the screen.</string>
 </resources>

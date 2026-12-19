@@ -1,152 +1,156 @@
-# uxplay-android — AirPlay 镜像接收端 / AirPlay mirroring receiver for Android TV
+# Android TV AirPlay
 
-[中文](#中文) | [English](#english)
+**An AirPlay receiver for Android TV, made for [Clean Your TV](https://github.com/Gathin23/cleanyourtv).**
+Your TV shows up in **Screen Mirroring** on iPhone, iPad and Mac and in the AirPlay menu of Apple Music,
+just as an Apple TV would. There is no app to open on the phone and nothing to start on the TV: it starts with
+the TV, waits quietly in the background, opens the picture when you start mirroring and goes back to Home
+when you stop.
 
-<a name="中文"></a>
+![The TV ready for AirPlay](docs/ready.jpg)
 
-## 这是什么
+**Quick start:** paste [PROMPT.md](PROMPT.md) into your coding agent and it installs the app on your TV, or
+run `./install.sh <tv ip>` yourself.
 
-把一台安卓电视 / 电视盒变成 **AirPlay 接收端**：iPhone、iPad、Mac 可以直接"屏幕镜像"到它上面（画面 + 声音）。
+## Built for Clean Your TV
 
-基于 [UxPlay](https://github.com/FDH2/UxPlay)（GPL-3.0）的协议栈移植：C 层跑完整 AirPlay/Mirror 协议（mDNS 发现、FairPlay 握手、RTSP、镜像 RTP），Android 层用系统 **MediaCodec 硬解**渲染视频、解码播放 AAC-ELD 音频。没有自绘解码器，老盒子也能流畅跑。
+[Clean Your TV](https://github.com/Gathin23/cleanyourtv) takes the bloat off an Android TV and gives it a calm
+home screen. Its own launcher stays offline on purpose, so a network receiver like this one lives in its own
+repository, built to sit next to it:
 
-**已在真机验证**：Android 10 索尼 BRAVIA 电视（MTK 方案，armeabi-v7a）Mac/iPhone 镜像视频 + 音频全通，音量同步正常。
+- **Built and tested on a TCL Android TV cleaned with Clean Your TV** (TCL BeyondTV2, Android TV 9) running
+  its launcher, and works alongside its add-ons.
+- **An AirPlay card on Home:** the app declares a Clean Your TV
+  [module card](https://github.com/Gathin23/cleanyourtv/blob/main/docs/modules.md). Answer **Show card** once
+  and an AirPlay tile appears in the dock, which opens the "Ready for AirPlay" screen.
+- **Same way of working:** installed over ADB with an agent prompt ([PROMPT.md](PROMPT.md)) that follows Clean
+  Your TV's rules: nothing else on the TV changes, no factory packages, ADB closed at the end.
+- **Fits a debloated TV:** it needs no Google services or stock launcher, and it works on
+  firmware that blocks boot broadcasts (see [How it starts at power-on](#how-it-starts-at-power-on)).
+- **Checks with AirPlay Status:** the Clean Your TV add-on
+  [AirPlay Status](https://github.com/Gathin23/cleanyourtv/tree/main/addons/airplay-status) shows how the
+  network sees the TV.
 
-## 功能
+It is a separate app, so it also works on any other Android TV home screen, where it is an ordinary app.
 
-- 屏幕**镜像 + 音频**（AirPlay Mirror，H.264/H.265 + AAC-ELD）
-- 系统硬解：视频 MediaCodec → SurfaceView，音频 MediaCodec → AudioTrack
-- 音频抗抖动缓冲（预缓冲 + 大队列），WiFi 突发抖动不出爆音；内建 underrun / 丢帧统计日志
-- **音量同步**：Mac/iPhone 上调节音量，电视端跟随（AirPlay dB 值 → 线性增益正确换算）
-- mDNS 广播（NsdManager），开机自启（BootReceiver），有会话接入自动唤起画面
-- Java 层零第三方依赖 → 天然单 dex，兼容"只加载主 dex"的电视 ROM
-- 前台服务常驻，状态在通知栏
+## What works
 
-## 系统要求
+Tested on a TCL BeyondTV2 (Android TV 9, Realtek, armeabi-v7a) with an iPhone on iOS 27:
 
-- Android 7.0+（API 24），armeabi-v7a（arm64 设备兼容运行 v7a）
-- 构建侧：Android Studio（含 NDK + CMake 3.22+），JDK 17
+| | |
+|---|---|
+| **Screen mirroring** | H.264 at 30 fps with no dropped frames, about 130 ms from the phone to the screen. H.265 when the TV has a decoder for it. |
+| **Lip sync** | Sound stays within 20–35 ms of the picture for the whole session. |
+| **Apple Music and other audio** | AirPlay audio (ALAC) plays through the TV, with volume from the phone. |
+| **Seamless** | Starts at power-on (about 30 s after the TV starts), the picture opens by itself, stopping on the phone goes back to Home. |
+| **Name** | The TV's brand plus AirPlay, for example "TCL AirPlay". |
 
-## 构建
+What it does not do yet: AirPlay video casting from apps (the "AirPlay" button in a video player that sends a
+URL rather than the screen), photos, and arm64-only devices (the build is armeabi-v7a, which arm64 TVs also run).
 
-```bash
-./gradlew assembleDebug        # 产物 app/build/outputs/apk/debug/app-debug.apk
-```
+## Install
 
-- 仓库内嵌 UxPlay 源码（`uxplay/`）与预编译依赖（`deps/openssl-build/` OpenSSL 3.3.2 armv7 静态库、`deps/libplist/` 2.4.0 源码），克隆即可构建，无需额外准备。
-- 如需重编 OpenSSL：运行 `deps/build_openssl.sh`（自动探测/下载，需 NDK）。
-- 命令行构建注意 JAVA_HOME 指向 JDK 17（如 Android Studio 自带 JBR）；Android Studio 打开则无需处理。
-
-## 安装与使用
-
-```bash
-adb install -r app-debug.apk
-adb shell am start -n com.codelphi.airplay/.MirrorActivity   # 启动后服务常驻
-```
-
-之后在 iPhone/Mac 的"屏幕镜像"列表里选择这台接收端即可。
-
-**Android 10+ 建议执行一次**（让"应用不在前台时也能自动弹出镜像画面"生效，后台启 Activity 的豁免权限）：
-
-```bash
-adb shell appops set com.codelphi.airplay SYSTEM_ALERT_WINDOW allow
-```
-
-**改接收端显示名**（默认 `AirPlay-Receiver`）：
+You need a computer with `adb`, and ADB switched on on the TV, which is how Clean Your TV works too.
 
 ```bash
-adb shell run-as com.codelphi.airplay sh -c 'echo -n 我家的接收端 > files/airplay_name'
-adb shell am force-stop com.codelphi.airplay   # 重启生效
+./install.sh <tv ip>                  # builds the release APK and installs it
+./install.sh <tv ip> app-release.apk  # or install an APK from the Releases page
 ```
 
-## 排查技巧
+The script sends the APK in 128 KB pieces and checks it with SHA-256 (some TVs, TCL among them, stall on bigger
+ADB pushes), installs it, and switches on the power-on start described below. Then pick the TV in Screen
+Mirroring on your iPhone, iPad or Mac.
 
-- 音频质量日志：`adb logcat -s AudioSink`（每 5 秒输出队列深度/丢帧/underrun/播放头速率；underrun 应长期为 0）
-- 解码 PCM 落盘：`/sdcard/Android/data/com.codelphi.airplay/files/airplay_pcm.raw`（前 30 秒，16bit 交错立体声 44100Hz），可用 numpy/audacity 分析是解码侧还是播放侧的问题
-- 协议栈日志：C 层走 `raop_set_log_callback` → logcat tag `AirPlayStack`
+**When you are done, switch Network/ADB debugging off on the TV again.** The receiver does not need it.
 
-## 已知边界
+### Rename the receiver
 
-- 纯音频投放的 ALAC 编码（ct=1）暂未解码（镜像音频 AAC-ELD 不受影响）
-- 仅实现了 NsdManager 版 mDNS 注册；未做 Bonjour 浏览回环等桌面特性
+```bash
+adb shell run-as com.arcwise.airplay sh -c 'echo -n "Living Room" > files/airplay_name'
+```
 
-## 许可证
+`run-as` needs a debug build; with a release build, rebuild with your own default in `defaultName()` in
+`AirPlayService.java`. The name is read when the receiver starts, so restart the TV afterwards.
 
-本项目继承 UxPlay 的 **GPL-3.0** 许可（见 [LICENSE](LICENSE)）。第三方组件：
+## How it starts at power-on
 
-| 组件 | 许可证 | 说明 |
-|---|---|---|
-| [UxPlay](https://github.com/FDH2/UxPlay)（`uxplay/`） | GPL-3.0 | AirPlay 协议栈（含 playfair、llhttp MIT） |
-| [libplist](https://github.com/libimobiledevice/libplist) 2.4.0（`deps/libplist/`） | LGPL-2.1 | Apple 二进制 plist 解析 |
-| OpenSSL 3.3.2（`deps/openssl-build/`，Apache-2.0） | Apache-2.0 | FairPlay/加密所需 |
+Android lets an app start at boot through the `BOOT_COMPLETED` broadcast, and the app listens for it. Many TV
+firmwares, TCL's among them, drop that broadcast for apps that did not come with the TV. So the app also has an
+accessibility service, **StartAtPowerOn**, whose only job is to start the receiver when the system binds it at
+boot. It asks for no events, reads no screen content and filters no keys
+([`res/xml/start_service.xml`](app/src/main/res/xml/start_service.xml)). `install.sh` switches it on with
+`settings put secure enabled_accessibility_services`, keeping any service already in that list. You can switch
+it off in Settings → Accessibility; the receiver then starts when you open the app.
 
----
+A persisted JobScheduler job is the safety net: if the receiver is ever not running, the system restarts it
+within 15 to 30 minutes.
 
-<a name="english"></a>
+Do not force-stop the app (Settings → Apps → Force stop, or `am force-stop`): on Android 9 that also switches its
+accessibility service off, so it no longer starts at power-on until you run `install.sh` again.
 
-## What is this
+## Permissions
 
-Turn an Android TV / TV box into an **AirPlay receiver**: mirror your iPhone, iPad or Mac screen (video + audio) to it.
+| Permission | Why |
+|---|---|
+| `INTERNET` | The receiver itself: it listens on the home network for iPhones and Macs. It opens no connection to the internet. |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `POST_NOTIFICATIONS` | Keeps the receiver running in the background, with a quiet notification. |
+| `RECEIVE_BOOT_COMPLETED` | Starts at power-on where the firmware delivers the broadcast. |
+| `SYSTEM_ALERT_WINDOW` | Brings the picture up over the app you are in when a session starts. |
+| `BIND_ACCESSIBILITY_SERVICE` (on StartAtPowerOn) | Power-on start on firmware that drops `BOOT_COMPLETED`, as above. |
+| `BIND_JOB_SERVICE` (on KeepAliveJob) | The restart safety net. |
 
-This is a port of the [UxPlay](https://github.com/FDH2/UxPlay) (GPL-3.0) protocol stack to Android. The C layer runs the full AirPlay/Mirror protocol (mDNS discovery, FairPlay handshake, RTSP, mirror RTP); the Android side renders video with system **MediaCodec hardware decoding** and plays AAC-ELD audio — no bundled decoders, so even modest boxes run it smoothly.
-
-**Verified on real hardware**: Android 10 Sony BRAVIA TV (MTK, armeabi-v7a) — Mac/iPhone mirroring with video and audio fully working, volume sync included.
-
-## Features
-
-- Screen **mirroring + audio** (AirPlay Mirror, H.264/H.265 + AAC-ELD)
-- Hardware decode: MediaCodec → SurfaceView (video), MediaCodec → AudioTrack (audio)
-- Jitter-buffered audio playback (prebuffer + deep queue) — no crackle under Wi-Fi burstiness; built-in underrun/drop statistics
-- **Volume sync**: receiver volume follows Mac/iPhone volume (AirPlay dB values correctly mapped to linear gain)
-- mDNS advertisement via NsdManager, boot autostart, auto-opens the screen when a session starts
-- Zero third-party Java dependencies → naturally single-dex, compatible with TV ROMs that only load the primary dex
-- Foreground service, status in the notification shade
-
-## Requirements
-
-- Android 7.0+ (API 24), armeabi-v7a (arm64 devices run v7a fine)
-- Build: Android Studio (NDK + CMake 3.22+), JDK 17
+Nothing is sent anywhere: no accounts, no telemetry, no ads, no update checks. It is only reachable from your
+own network, like an Apple TV.
 
 ## Build
 
-```bash
-./gradlew assembleDebug        # output: app/build/outputs/apk/debug/app-debug.apk
-```
-
-The repo vendors the UxPlay sources (`uxplay/`) and prebuilt dependencies (`deps/openssl-build/` — OpenSSL 3.3.2 armv7 static libs, `deps/libplist/` — 2.4.0 sources), so it builds out of the box. To rebuild OpenSSL: `deps/build_openssl.sh` (auto-detects NDK, downloads sources).
-
-## Install & use
+JDK 17, the Android SDK (platform 34) with NDK 26 and CMake 3.22.1.
 
 ```bash
-adb install -r app-debug.apk
-adb shell am start -n com.codelphi.airplay/.MirrorActivity   # service stays resident
+./gradlew assembleRelease
 ```
 
-Then pick this receiver in the iPhone/Mac "Screen Mirroring" list.
-
-**Recommended on Android 10+** (allows the receiver to bring its screen up automatically when a session starts, while the app is in the background):
-
-```bash
-adb shell appops set com.codelphi.airplay SYSTEM_ALERT_WINDOW allow
-```
-
-**Rename the receiver** (default `AirPlay-Receiver`):
-
-```bash
-adb shell run-as com.codelphi.airplay sh -c 'echo -n MyReceiver > files/airplay_name'
-adb shell am force-stop com.codelphi.airplay   # takes effect after restart
-```
+The first build compiles OpenSSL 3.3.2 from source (`deps/build_openssl.sh`, a few minutes). No prebuilt
+libraries are shipped. Release builds are signed with the key named in `~/.gradle/airplay-keystore.properties`
+(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) when that file exists, and with the debug key
+otherwise.
 
 ## Troubleshooting
 
-- Audio quality stats: `adb logcat -s AudioSink` (queue depth / dropped frames / underruns every 5s; underruns should stay 0)
-- Decoded PCM dump: `/sdcard/Android/data/com.codelphi.airplay/files/airplay_pcm.raw` (first 30s, 16-bit interleaved stereo 44100 Hz) — analyze with numpy/Audacity to tell decoder-side from playback-side issues
+| Look at | Command |
+|---|---|
+| Is it running and advertised? | `adb logcat -s AirPlay AirPlayBoot` |
+| Picture: frame rate, decode time, delay | `adb logcat -s VideoStats` (every 5 s) |
+| Lip sync | `adb logcat -s AVSync` |
+| Sound: queue, underruns | `adb logcat -s AudioSink` |
 
-## Known limitations
+- **The TV is not in the list:** the phone and TV must be on the same network, and guest Wi-Fi or some mesh
+  systems block the mDNS announcements AirPlay relies on. The [AirPlay Status](https://github.com/Gathin23/cleanyourtv/tree/main/addons/airplay-status)
+  add-on shows how the network sees the TV.
+- **The TV shows up twice ("TCL AirPlay (2)") after a reinstall:** the old announcement is still cached on the
+  network; it is gone after the TV restarts.
 
-- ALAC (ct=1) audio-only AirPlay sessions are not decoded yet (mirror audio uses AAC-ELD and is unaffected)
-- mDNS advertisement only (NsdManager); no browsing features
+## What changed from the upstream port
 
-## License
+This app started as [gzhanlei/uxplay-android](https://github.com/gzhanlei/uxplay-android), a port of
+[UxPlay](https://github.com/FDH2/UxPlay) to Android. Changes:
 
-This project inherits UxPlay's **GPL-3.0** license (see [LICENSE](LICENSE)). Third-party components: UxPlay (GPL-3.0, incl. playfair; llhttp MIT), libplist 2.4.0 (LGPL-2.1), OpenSSL 3.3.2 (Apache-2.0).
+- **Mirroring with iOS and macOS 26/27:** the features advertised over mDNS now match the ones the receiver
+  reports, which fixed a black screen; the upstream UxPlay fix for iOS 27's teardown, so stopping on the phone
+  ends the session.
+- **Lower latency:** the stream's SPS gets `max_num_reorder_frames = 0` (`SpsFix.java`), so the hardware decoder
+  shows each frame as it arrives instead of holding a full buffer (about 290 ms down to 130 ms on Realtek).
+- **Lip sync** that adjusts only the sound and never holds picture frames back (holding them stalls some
+  decoders).
+- **ALAC audio** (Apple Music, audio-only AirPlay) with Apple's open-source decoder.
+- **Seamless start and stop:** power-on start on TCL, the picture opens even after the stream started, back to
+  Home at the end.
+- English interface and logs, the TV's brand in the name, OpenSSL built from source.
+
+## Licence
+
+GPL-3.0, inherited from UxPlay: see [LICENSE](LICENSE). Components: UxPlay (GPL-3.0, including playfair;
+llhttp MIT), libplist 2.4.0 (LGPL-2.1), OpenSSL 3.3.2 (Apache-2.0, built from source), Apple ALAC decoder
+(Apache-2.0, `app/src/main/cpp/alac/`).
+
+AirPlay, iPhone, iPad, Mac and Apple TV are trademarks of Apple Inc. This project is not made by, endorsed by
+or affiliated with Apple, nor with the Clean Your TV project, which it is built to work with.
